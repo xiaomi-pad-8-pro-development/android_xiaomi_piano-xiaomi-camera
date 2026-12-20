@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-"""Patch the stock tablet MiuiCamera manifest so the camera handles rotation.
+"""Patch the stock Global tablet MiuiCamera manifest.
 
 Edits typed attribute values in the binary AndroidManifest.xml in place and
 copies every other APK entry unchanged:
@@ -12,6 +12,8 @@ copies every other APK entry unchanged:
   fullSensor
 - android:configChanges of the camera activities drops orientation,
   screenLayout and screenSize, so Android recreates them on rotation.
+- removes Firebase crash reports, sessions and push messages, the Google
+  telemetry upload backend and the advertising ID permission.
 """
 
 import argparse
@@ -20,7 +22,7 @@ import struct
 import zipfile
 from pathlib import Path
 
-STOCK_SHA256 = '581490afa8d2102a0b976e69ffbf571c440e10d14a696753f875eff363b7e00a'
+STOCK_SHA256 = '24557029d92b048b8a2d8859ffddd2b4d45d7ac2fe7a5aee9866ad2f9fb6d01f'
 
 ATTR_NAME = 0x01010003
 ATTR_SCREEN_ORIENTATION = 0x0101001E
@@ -37,9 +39,41 @@ CAMERA_ACTIVITIES = {
     'com.android.camera.OneShotLivephotoCamera',
 }
 
+# JobInfoSchedulerService and NotificationJobService stay: scheduling a job for
+# a missing service throws. ML Kit registrars stay for the QR code scanner.
+REMOVED = {
+    'uses-permission': {
+        'com.google.android.c2dm.permission.RECEIVE',
+        'com.google.android.gms.permission.AD_ID',
+    },
+    'service': {
+        'com.google.android.datatransport.runtime.backends.TransportBackendDiscovery',
+        'com.google.firebase.messaging.FirebaseMessagingService',
+        'com.miui.camerainfra.cloudconfig.push.global.FcmMessagingService',
+        'com.miui.global.module_push.FirebaseMessagingService',
+    },
+    'receiver': {
+        'com.google.firebase.iid.FirebaseInstanceIdReceiver',
+    },
+    'meta-data': {
+        'com.google.firebase.components:com.google.firebase.' + name for name in (
+            'crashlytics.CrashlyticsRegistrar',
+            'crashlytics.FirebaseCrashlyticsKtxRegistrar',
+            'crashlytics.ndk.CrashlyticsNdkRegistrar',
+            'datatransport.TransportRegistrar',
+            'installations.FirebaseInstallationsKtxRegistrar',
+            'installations.FirebaseInstallationsRegistrar',
+            'messaging.FirebaseMessagingKtxRegistrar',
+            'messaging.FirebaseMessagingRegistrar',
+            'sessions.FirebaseSessionsRegistrar',
+        )
+    },
+}
+
 RES_STRING_POOL_TYPE = 0x0001
 RES_XML_RESOURCE_MAP_TYPE = 0x0180
 RES_XML_START_ELEMENT_TYPE = 0x0102
+RES_XML_END_ELEMENT_TYPE = 0x0103
 UTF8_FLAG = 0x100
 
 
@@ -71,6 +105,9 @@ def patch_manifest(data):
     strings, res_ids = [], []
     changes = {'resizeable': 0, 'orientation': 0, 'config': 0}
     off = struct.unpack_from('<H', data, 2)[0]
+    result = bytearray(data[:off])
+    removed = []
+    skip = 0
     while off < len(data):
         ctype, _, csize = struct.unpack_from('<HHI', data, off)
         if ctype == RES_STRING_POOL_TYPE:
@@ -83,9 +120,18 @@ def patch_manifest(data):
             attrs = {}
             for i in range(attr_count):
                 a = off + 16 + attr_start + i * attr_size
-                name = struct.unpack_from('<I', data, a + 4)[0]
-                if name < len(res_ids):
-                    attrs[res_ids[name]] = a
+                index = struct.unpack_from('<I', data, a + 4)[0]
+                if index < len(res_ids):
+                    attrs[res_ids[index]] = a
+            name = None
+            if ATTR_NAME in attrs:
+                raw_name = struct.unpack_from('<I', data, attrs[ATTR_NAME] + 8)[0]
+                name = strings[raw_name] if raw_name != 0xFFFFFFFF else None
+            if skip:
+                skip += 1
+            elif name in REMOVED.get(tag, ()):
+                removed.append((tag, name))
+                skip = 1
             def value(attr):
                 return struct.unpack_from('<I', data, attrs[attr] + 16)[0]
             def set_value(attr, v):
@@ -99,16 +145,23 @@ def patch_manifest(data):
                         value(ATTR_SCREEN_ORIENTATION) == SCREEN_ORIENTATION_PORTRAIT):
                     set_value(ATTR_SCREEN_ORIENTATION, SCREEN_ORIENTATION_FULL_SENSOR)
                     changes['orientation'] += 1
-                raw_name = struct.unpack_from('<I', data, attrs[ATTR_NAME] + 8)[0]
-                if (strings[raw_name] in CAMERA_ACTIVITIES and
+                if (name in CAMERA_ACTIVITIES and
                         ATTR_CONFIG_CHANGES in attrs):
                     set_value(ATTR_CONFIG_CHANGES,
                               value(ATTR_CONFIG_CHANGES) & ~CONFIG_ROTATION)
                     changes['config'] += 1
+        if not skip:
+            result += data[off:off + csize]
+        elif ctype == RES_XML_END_ELEMENT_TYPE:
+            skip -= 1
         off += csize
-    if changes['resizeable'] != 1 or changes['config'] != len(CAMERA_ACTIVITIES):
+    struct.pack_into('<I', result, 4, len(result))
+    changes['removed'] = len(removed)
+    expected = sorted((tag, name) for tag in REMOVED for name in REMOVED[tag])
+    if changes['resizeable'] != 1 or changes['config'] != len(CAMERA_ACTIVITIES) \
+            or sorted(removed) != expected:
         raise SystemExit(f'Unexpected manifest layout: {changes}')
-    return bytes(data), changes
+    return bytes(result), changes
 
 
 def main():
@@ -118,7 +171,7 @@ def main():
     args = parser.parse_args()
 
     if hashlib.sha256(args.stock_apk.read_bytes()).hexdigest() != STOCK_SHA256:
-        raise SystemExit('Input differs from the China OS4.0.0.44 tablet MiuiCamera')
+        raise SystemExit('Input differs from the Global OS4.0.1.0 tablet MiuiCamera')
 
     with zipfile.ZipFile(args.stock_apk) as stock, \
             zipfile.ZipFile(args.output_apk, 'w') as out:

@@ -12,7 +12,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.miui.notch=0
 
-# OS4.0.0.44 global values MiuiCamera reads to pick its tablet layout. A
+# Global values MiuiCamera reads to pick its tablet layout. A
 # mod_device ending in _global skips the China permission notice, which
 # needs MIUI Security and otherwise leaves the preview black.
 PRODUCT_SYSTEM_PROPERTIES += \
@@ -20,6 +20,10 @@ PRODUCT_SYSTEM_PROPERTIES += \
     ro.miui.build.region=global \
     ro.miui.ui.version.code=816 \
     ro.miui.ui.version.name=V816
+
+# Keep Xiaomi usage tracking (OneTrack) from starting.
+PRODUCT_SYSTEM_PROPERTIES += \
+    camera.camera_statistic=false
 
 # Let the camera HAL expose its private and logical cameras to MiuiCamera.
 PRODUCT_VENDOR_PROPERTIES += \
