@@ -16,6 +16,18 @@ removed. `miuicamera.mk` turns Xiaomi usage tracking off.
 The camera keeps Internet access, because its online features are not safe to
 run without it. Online effects and Xiaomi cloud settings can still connect.
 
+`libcamera_algoup_jni.xiaomi.so` and `libcamera_mianode_jni.xiaomi.so` call the
+HyperOS `android::lockImageFromBuffer()`, which takes one more bool than the AOSP
+one. `libpiano_camera_shim` provides it, and both libraries list it as needed:
+
+```sh
+patchelf --add-needed libpiano_camera_shim.so libcamera_algoup_jni.xiaomi.so
+patchelf --add-needed libpiano_camera_shim.so libcamera_mianode_jni.xiaomi.so
+```
+
+Stock SHA-256 before that step: `f88381ea9b18a6dc2d60dae4a1bea167b97c00877b50c3633dfeb7d202773ec9`
+(algoup) and `68238fe78862a1fa70f8dd672e3f639d6a018d6ca323c3988ffdc114e4fa5720` (mianode).
+
 To update, change `STOCK_SHA256` in the tool, then:
 
 ```sh

@@ -30,10 +30,26 @@ android_app_import {
         "libcamera_algoup_jni.xiaomi",
         "libcamera_mianode_jni.xiaomi",
         "libmicampostproc_client",
+        "libpiano_camera_shim",
         "vendor.xiaomi.hardware.campostproc@1.0_system",
         "privapp-permissions-miuicamera",
         "miuicamera-hiddenapi-package-allowlist",
         "public.libraries-xiaomi",
+    ],
+}
+
+// The two JNI libraries list this library as needed, see README.md.
+cc_library_shared {
+    name: "libpiano_camera_shim",
+    srcs: ["shim/lockimage.cpp"],
+    system_ext_specific: true,
+    compile_multilib: "64",
+    header_libs: ["libgui_headers"],
+    shared_libs: [
+        "liblog",
+        "libmedia_jni_utils",
+        "libui",
+        "libutils",
     ],
 }
 
